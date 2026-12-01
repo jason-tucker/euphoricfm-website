@@ -7,5 +7,6 @@
 # MONTHLY BUMP (Renovate-style; see README.md "Version pins and the monthly
 # bump"): next review due 2026-10-27.
 #   pinned 2026-09-27: yt-dlp 2026.8.19 (released 2026-08-19; OSV: no advisories)
-yt-dlp==2026.8.19 \
-    --hash=sha256:1d57897e94c6665a0a6f9bc54b34e584284e32c034ffab3a7df25d8f7b24eedf
+yt-dlp==2026.11.23 \
+    --hash=sha256:1db83772a8de7855a2dab551a94d7f617c88629dfdf506531c06b369b47f88a4 \
+    --hash=sha256:e9188e0c559905f7ee05acc1ba0b6fb3f310e7565bf6dea5f62b5300e0775e35
