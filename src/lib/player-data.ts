@@ -86,6 +86,31 @@ export const streamOptions = (
   return out;
 };
 
+export interface PickerOption {
+  url: string;
+  text: string;
+  title: string;
+}
+
+// The Web Player's picker: HLS first (the default), then the MP3 mounts. A
+// single mount gets the plain label; several keep their format and name.
+export const pickerOptions = (
+  hlsUrl: string,
+  mounts: readonly StreamOption[],
+  labels: { hls: string; mp3: string },
+): PickerOption[] => [
+  { url: hlsUrl, text: labels.hls, title: labels.hls },
+  ...mounts.map((o) => ({
+    url: o.url,
+    text: mounts.length > 1 ? `${o.label} — ${o.name}` : labels.mp3,
+    title: o.name,
+  })),
+];
+
+// The listener's saved pick while it is still offered, else the default.
+export const resolveStream = (saved: string | null, options: readonly PickerOption[]): string =>
+  options.some((o) => o.url === saved) ? saved! : options[0].url;
+
 // Playlist files for external players (VLC, Winamp, iTunes…), built from the
 // same mount list the picker shows. Titles are sanitised to one line so a
 // mount name can't inject extra playlist lines.

@@ -257,7 +257,8 @@ const un = site.home.upNext;
     const engine = createStreamEngine({
       audio,
       card,
-      getStreamUrl: () => site.azuracast.streamUrl,
+      getStreamUrl: () => site.azuracast.hlsUrl,
+      getFallbackUrl: () => site.azuracast.streamUrl,
       onChange: (playing) => {
         icon.innerHTML = playing ? pauseIcon : playIcon;
         btn.setAttribute('aria-label', playing ? 'Pause' : 'Play');

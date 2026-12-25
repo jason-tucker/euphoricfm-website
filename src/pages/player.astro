@@ -31,6 +31,8 @@ const m3uHref = dataUri('audio/x-mpegurl', buildM3u(site.name, fallbackStream));
 
 const playerConfig = {
   streamUrl: site.azuracast.streamUrl,
+  hlsUrl: site.azuracast.hlsUrl,
+  streams: p.streams,
   stationName: site.name,
   popout: p.popout,
   breakTitle: p.breakTitle,
@@ -121,7 +123,8 @@ const playerConfig = {
                 </button>
                 <label class="efmp-select" data-efmp="quality-wrap" hidden>
                   <select id="efmp-quality" aria-label="Stream quality">
-                    <option value={site.azuracast.streamUrl}>MP3</option>
+                    <option value={site.azuracast.hlsUrl}>{p.streams.hls}</option>
+                    <option value={site.azuracast.streamUrl}>{p.streams.mp3}</option>
                   </select>
                   <svg class="efmp-i efmp-i-sm" aria-hidden="true"><use href="#efmp-i-chevd" /></svg>
                 </label>

@@ -91,12 +91,13 @@ src/
                                includes the `events` block — all /events copy lives here
   scripts/np-core.ts           shared now-playing poller (subscribeNowPlaying), art proxy rewrite,
                                Media Session helpers — used by nowplaying.ts and player.ts
-  scripts/stream-audio.ts      shared live-stream engine (play/stop, ?t= cache-bust, Web Audio
+  scripts/stream-audio.ts      shared live-stream engine (HLS first with a one-shot MP3 fallback,
+                               play/stop, ?t= cache-bust, Web Audio
                                analyser → --efm-* vars, effects gating, window.__efmAudio bridge)
                                — used by PlayerCard.astro and player.ts
   scripts/nowplaying.ts        home now-playing card + recently played + RAF progress bar
-  scripts/player.ts            Web Player page driver (data-np bindings, quality picker from
-                               station.mounts, .pls/.m3u, pop-out, history, volume/mute)
+  scripts/player.ts            Web Player page driver (data-np bindings, stream picker: HLS +
+                               station.mounts, MP3-only .pls/.m3u, pop-out, history, volume/mute)
   scripts/effects.ts           music-reactive visual effects (spring physics, album-art theming,
                                OKLCH colour extractor, effects master toggle)
   scripts/stats.ts              station stats section: fetch/render, hand-rolled SVG charts,
@@ -105,7 +106,7 @@ src/
                                PUBLIC schedule API and hydrates EventStatus (ON AIR card +
                                "On the Calendar" upcoming list); config override wins
   lib/azuracast.ts             TS types + URL helpers
-  lib/player-data.ts           pure helpers (formatting, ad/break filter, mounts → stream options,
+  lib/player-data.ts           pure helpers (formatting, ad/break filter, mounts → stream/picker options,
                                .pls/.m3u builders) — imported by node:test straight from source
   lib/version.ts               version + sha for footer
   lib/stats.ts                  TS types for the /stats/* payloads (kept in sync with server/stats.mjs)
