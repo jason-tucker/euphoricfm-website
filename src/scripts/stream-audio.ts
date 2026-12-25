@@ -7,16 +7,43 @@
 // The stream is live, so there is no seeking: play sets `src` to the stream
 // URL plus a `?t=<now>` cache-buster (always the live edge, never a stale
 // buffer) and stop clears `src` so the connection is released.
+//
+// An HLS (.m3u8) stream is played natively by the element. When it cannot play
+// (no support, play() rejected, media error or end, or the position not moving
+// for HLS_START_LIMIT_MS, added up over attempts, or HLS_FREEZE_LIMIT_MS once it
+// has played) the engine moves to the MP3 fallback, once per attempt
+// and without telling the listener, and stays on MP3 for the page session.
+// Stop and autoplay refusal (NotAllowedError) never fall back.
+
+/**
+ * How long HLS may take to produce audio. It starts in about 0.6 s when it
+ * works, so this leaves room for the playlists plus 4 s segments on a slow
+ * link. MP3 gets no limit: some browsers need a minute to start it.
+ */
+export const HLS_START_LIMIT_MS = 10_000;
+
+/**
+ * How long HLS may stand still once it has played. A browser can stop getting
+ * segments without ever firing `error`. Longer than the start limit (five
+ * segments) so a short network dip does not cost the listener the HLS stream.
+ */
+export const HLS_FREEZE_LIMIT_MS = 20_000;
+
+const isHls = (url: string): boolean => /\.m3u8($|\?)/.test(url);
 
 export interface StreamEngineOptions {
   audio: HTMLAudioElement;
   /** Current stream URL — read on every play, so a picker can change it. */
   getStreamUrl: () => string;
+  /** MP3 stream used when an HLS stream cannot play. */
+  getFallbackUrl?: () => string;
+  /** The stream actually being requested (without the cache-buster). */
+  onSource?: (url: string) => void;
   /** Element that gets `.is-playing` (and loses it when the reaction stops). */
   card?: HTMLElement | null;
   /** Called whenever playback starts or stops. */
   onChange?: (playing: boolean) => void;
-  /** Called when the browser refuses to start the stream (audio.play() rejected). */
+  /** Called when the stream (and any fallback) could not be started. */
   onPlayError?: (err: unknown) => void;
 }
 
@@ -27,6 +54,8 @@ export interface StreamEngine {
   /** Re-open the stream (e.g. after the quality picker changed) if playing. */
   restart: () => Promise<void>;
   isPlaying: () => boolean;
+  /** Forget an earlier HLS failure (the listener picked HLS again). */
+  retryHls: () => void;
 }
 
 export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
@@ -38,6 +67,30 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
   let dataArr: Uint8Array<ArrayBuffer> | null = null;
   let rafId = 0;
   let playing = false;
+  // Every start and stop takes a new number; anything that reports back with an
+  // older one (a promise, a timer) is ignored.
+  let attempt = 0;
+  // Set while the current attempt is HLS with an MP3 to move to.
+  let fallbackUrl = '';
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  let position = 0;
+  let hlsFailed = false;
+  // Apple WebKit plays native HLS but gives Web Audio silence, and an element
+  // cannot be taken back out of Web Audio once it has been routed in.
+  const webKit = navigator.vendor === 'Apple Computer, Inc.';
+  // Time HLS has spent connecting without the position ever moving, added up over
+  // attempts so that stop and play cannot restart the start limit for ever.
+  let unproven = 0;
+  let connectingSince: number | undefined;
+  const settle = () => {
+    if (connectingSince !== undefined) unproven += Date.now() - connectingSince;
+    connectingSince = undefined;
+  };
+  const forget = () => {
+    unproven = 0;
+    connectingSince = undefined;
+  };
+  const retryHls = () => { hlsFailed = false; forget(); };
 
   const setupAnalyser = async (): Promise<boolean> => {
     try {
@@ -99,6 +152,8 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
   };
 
   const startReact = async () => {
+    // Routing HLS through Web Audio would mute it here: no reactions instead.
+    if (webKit && isHls(audio.src)) return;
     // Effects toggle (effects.ts) can disable all visual reactivity while the
     // music keeps playing. window.__efmFx is the live flag.
     const fx = (window as unknown as { __efmFx?: { on: boolean } }).__efmFx;
@@ -126,15 +181,74 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
     opts.onChange?.(isPlaying);
   };
 
-  const play = async () => {
-    const url = opts.getStreamUrl();
+  const release = () => {
+    settle();
+    clearTimeout(stallTimer);
+    fallbackUrl = '';
+  };
+
+  // Restarted each time the position moves; firing means HLS has stood still.
+  const watch = (id: number, limit: number) => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      // Paused means someone stopped it from outside; leave it alone.
+      if (id === attempt && !audio.paused) fallBack();
+    }, limit);
+  };
+
+  const start = async (url: string, fallback: string): Promise<void> => {
+    const id = ++attempt;
+    release();
+    opts.onSource?.(url);
     audio.src = url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
-    await audio.play();
+    position = 0;
+    if (fallback) {
+      fallbackUrl = fallback;
+      connectingSince = Date.now();
+      watch(id, HLS_START_LIMIT_MS - unproven);
+    }
+    try {
+      await audio.play();
+    } catch (err) {
+      if (id !== attempt) return;
+      const name = (err as { name?: string } | null)?.name;
+      // Pause arrived before play() settled.
+      if (name === 'AbortError') { clearTimeout(stallTimer); return; }
+      // A refusal says nothing about HLS, so its time is not counted.
+      if (name === 'NotAllowedError') connectingSince = undefined;
+      if (!fallback || name === 'NotAllowedError') throw err;
+      console.warn('[efm] HLS failed; using MP3', err);
+      hlsFailed = true;
+      return start(fallback, '');
+    }
+    if (id !== attempt) return;
     setPlaying(true);
     await startReact();
   };
 
+  // HLS gave up outside play(): a media error, the end of a live stream, or a stall.
+  const fallBack = () => {
+    console.warn('[efm] HLS failed; using MP3', audio.error);
+    hlsFailed = true;
+    start(fallbackUrl, '').catch(failed);
+  };
+
+  const play = async () => {
+    let url = opts.getStreamUrl();
+    let fallback = isHls(url) ? opts.getFallbackUrl?.() || '' : '';
+    const unusable = () =>
+      hlsFailed || unproven >= HLS_START_LIMIT_MS ||
+      !audio.canPlayType('application/vnd.apple.mpegurl') || (webKit && !!audioCtx);
+    if (fallback && unusable()) {
+      url = fallback;
+      fallback = '';
+    }
+    await start(url, fallback);
+  };
+
   const stop = () => {
+    attempt++;
+    release();
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -144,12 +258,13 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
 
   // A rejected play() (stream unreachable, autoplay policy, unsupported
   // format) releases the half-opened connection, resets the transport and
-  // tells the caller, which shows a toast instead of failing silently. An
-  // AbortError only means the listener pressed stop before play() settled.
+  // tells the caller, which shows a toast instead of failing silently.
   const failed = (err: unknown) => {
     console.warn('[efm] audio play failed', err);
-    if ((err as { name?: string } | null)?.name === 'AbortError') return;
+    // MP3 failing too points at the network or station, so try HLS again.
+    if ((err as { name?: string } | null)?.name !== 'NotAllowedError') retryHls();
     stop();
+    opts.onSource?.(opts.getStreamUrl());
     opts.onPlayError?.(err);
   };
 
@@ -163,7 +278,8 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
   };
 
   const restart = async () => {
-    if (!playing) return;
+    // Also while still connecting, so a picker change is not lost.
+    if (!playing && audio.paused) return;
     try {
       await play();
     } catch (err) {
@@ -171,8 +287,25 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
     }
   };
 
-  audio.addEventListener('ended', () => { setPlaying(false); stopReact(); });
-  audio.addEventListener('error', () => { setPlaying(false); stopReact(); });
+  // Events carry no attempt number. One queued by an earlier source finds the
+  // element reset (no error, not ended) and is ignored.
+  const lost = () => {
+    if (fallbackUrl) { fallBack(); return; }
+    setPlaying(false);
+    stopReact();
+  };
+  audio.addEventListener('ended', () => { if (audio.ended) lost(); });
+  audio.addEventListener('error', () => { if (audio.error) lost(); });
+  // The position moving is the proof that HLS really plays.
+  audio.addEventListener('timeupdate', () => {
+    if (!fallbackUrl || audio.currentTime <= position) return;
+    position = audio.currentTime;
+    forget();
+    watch(attempt, HLS_FREEZE_LIMIT_MS);
+  });
+  // Paused from outside the page: idle time is not connecting time. A pause event
+  // queued by an earlier source finds the element playing again and is ignored.
+  audio.addEventListener('pause', () => { if (audio.paused) settle(); });
 
   // Effects toggle flipped (effects.ts): stop writing FFT vars when off, and
   // resume if it's turned back on mid-playback. Music itself is unaffected.
@@ -189,5 +322,5 @@ export const createStreamEngine = (opts: StreamEngineOptions): StreamEngine => {
     el: audio,
   };
 
-  return { toggle, play, stop, restart, isPlaying: () => playing };
+  return { toggle, play, stop, restart, retryHls, isPlaying: () => playing };
 };

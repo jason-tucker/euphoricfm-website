@@ -8,7 +8,11 @@ export const site = {
   azuracast: {
     apiBase: 'https://euphoric.fm/api',
     stationId: 'euphoricfm',
+    // MP3: the fallback for the in-page players, and what playlist files,
+    // "Listen anywhere" and the copyable link give to other apps.
     streamUrl: 'https://euphoric.fm/listen/euphoricfm/radio.mp3',
+    // HLS: what both in-page players try first.
+    hlsUrl: 'https://euphoric.fm/hls/euphoricfm/live.m3u8',
   },
 
   // Web Player page (/player/, src/pages/player.astro + scripts/player.ts).
@@ -27,6 +31,8 @@ export const site = {
     // Shown on the home card and /player/ while the station's API cannot be
     // reached (network error, timeout, 5xx); the poller keeps retrying.
     offline: 'Station offline — retrying',
+    // Stream picker on /player/.
+    streams: { hls: 'Standard', mp3: 'Backup' },
     // Toast when the browser refuses to start the stream.
     playFailed: 'Couldn’t start the stream. Try again in a moment.',
     // Mirrors DEFAULT_EXCLUDE_PLAYLISTS in server/stats.mjs (ads + imaging);

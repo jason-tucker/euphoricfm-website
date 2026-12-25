@@ -20,7 +20,10 @@ import {
   fmtElapsed,
   fmtTime,
   isBreakEntry,
+  pickerOptions,
+  resolveStream,
   streamOptions,
+  type PickerOption,
   type StreamOption,
 } from '../lib/player-data';
 import {
@@ -36,6 +39,8 @@ import { showToast } from './toast';
 
 interface PlayerPageConfig {
   streamUrl: string;
+  hlsUrl: string;
+  streams: { hls: string; mp3: string };
   stationName: string;
   popout: { name: string; width: number; height: number };
   breakTitle: string;
@@ -85,11 +90,20 @@ const store = {
 
   // ---- Stream choice (quality picker) ------------------------------------
   const quality = document.getElementById('efmp-quality') as HTMLSelectElement | null;
-  // The picker only earns its place with a real choice: one mount = no picker.
+  // HLS is always offered beside the MP3 mounts, so there is always a choice.
   const qualityWrap = quality?.closest('.efmp-select') as HTMLElement | null;
-  let options: StreamOption[] = [];
+  let mounts: StreamOption[] = [];
+  let options: PickerOption[] = [];
   let optionsKey = '';
-  let streamUrl = pc.streamUrl;
+  // streamUrl is the listener's choice; shownUrl is what is really playing
+  // (MP3 after a fallback). Only a pick in the picker is ever saved.
+  let streamUrl = pc.hlsUrl;
+  let shownUrl = '';
+  const paintPicker = () => {
+    if (!quality) return;
+    quality.value = shownUrl || streamUrl;
+    quality.title = options.find((o) => o.url === quality.value)?.title || '';
+  };
   const storedStream = store.get(STREAM_KEY);
   if (storedStream) {
     try { if (new URL(storedStream).origin === streamOrigin) streamUrl = storedStream; } catch { /* ignore */ }
@@ -109,6 +123,11 @@ const store = {
     audio,
     card: root,
     getStreamUrl: () => streamUrl,
+    getFallbackUrl: () => mounts[0]?.url || pc.streamUrl,
+    onSource: (url) => {
+      shownUrl = url;
+      paintPicker();
+    },
     onChange: (playing) => {
       for (const b of playBtns) {
         b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
@@ -184,29 +203,32 @@ const store = {
     const key = next.map((o) => `${o.url}|${o.label}|${o.name}`).join('\n');
     if (key === optionsKey) return;
     optionsKey = key;
-    options = next;
-    if (!options.some((o) => o.url === streamUrl)) streamUrl = options[0].url;
+    mounts = next;
+    options = pickerOptions(pc.hlsUrl, mounts, pc.streams);
+    streamUrl = resolveStream(streamUrl, options);
     if (quality) {
       quality.replaceChildren(
         ...options.map((o) => {
           const opt = document.createElement('option');
           opt.value = o.url;
-          opt.textContent = options.length > 1 ? `${o.label} — ${o.name}` : o.label;
-          opt.selected = o.url === streamUrl;
+          opt.textContent = o.text;
           return opt;
         }),
       );
-      quality.title = options.find((o) => o.url === streamUrl)?.name || '';
-      if (qualityWrap) qualityWrap.hidden = options.length < 2;
+      paintPicker();
+      if (qualityWrap) qualityWrap.hidden = false;
     }
+    // Playlist files are for other apps: MP3 mounts only.
     const name = pc.stationName;
-    for (const a of plsLinks) a.href = dataUri('audio/x-scpls', buildPls(name, options));
-    for (const a of m3uLinks) a.href = dataUri('audio/x-mpegurl', buildM3u(name, options));
+    for (const a of plsLinks) a.href = dataUri('audio/x-scpls', buildPls(name, mounts));
+    for (const a of m3uLinks) a.href = dataUri('audio/x-mpegurl', buildM3u(name, mounts));
   };
   quality?.addEventListener('change', () => {
     streamUrl = quality.value;
     store.set(STREAM_KEY, streamUrl);
-    quality.title = options.find((o) => o.url === streamUrl)?.name || '';
+    shownUrl = '';
+    paintPicker();
+    engine.retryHls();
     void engine.restart();
   });
 

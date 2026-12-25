@@ -5,6 +5,16 @@ semver heading — never `[Unreleased]` — and bumps `package.json` "version" i
 the same commit. The footer on every page renders `v<version> · <sha>` so you
 can always tell which build is live.
 
+## [0.23.0] - 2026-12-24 - Players start faster
+
+### Changed
+- The home page player and the Web Player now start with the station's HLS stream. Some current browsers take up to a minute to start a live MP3; HLS starts in under a second.
+- The Web Player's stream picker always shows two choices: "Standard" (HLS, the default) and "Backup" (MP3). A choice made by hand is still remembered. Playlist files, "Listen anywhere" and the copyable link stay MP3.
+
+### Added
+- Automatic move to the MP3 stream when HLS cannot play: not supported, refused, an error or end of the stream, no audio within 10 seconds, or playback standing still for 20 seconds. It happens once, without a message, and lasts for the page visit. A message appears only if MP3 fails too.
+- On Apple browsers HLS plays without the music-reactive visuals, which would otherwise mute it.
+
 ## [0.22.7] - 2026-11-06 - Refresh the security upgrade
 
 ### Security
